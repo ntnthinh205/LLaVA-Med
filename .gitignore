@@ -1,3 +1,12 @@
-__pycache__
+__pycache__/
 *.pyc
-*.egg-info
+*.egg-info/
+.ipynb_checkpoints/
+.DS_Store
+
+# Experiment outputs, checkpoints, and local logs
+results/
+outputs/
+checkpoints/
+wandb/
+*.log
