@@ -1,0 +1,9 @@
+# LLaVA-Med v1.5 Baseline — VQA-RAD (Full FP16 for >=24 GB GPUs: L4 / A100 / RTX 3090 / 4090)
+exp_name: vqa_rad_baseline_fp16
+dataset: vqa_rad
+model_path: microsoft/llava-med-v1.5-mistral-7b
+conv_mode: mistral_instruct
+quant_flag: ""
+temperature: 0.0
+max_new_tokens: 512
+wandb_project: llava-med-baseline

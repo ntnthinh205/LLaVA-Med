@@ -88,7 +88,16 @@ def infer_answer_type(item: dict, gt_answer: str) -> str:
     return "CLOSED" if normalize_text(gt_answer) in ("yes", "no") else "OPEN"
 
 
-def evaluate(gt_file: str, answers_file: str, output_file: Optional[str] = None) -> dict:
+def evaluate(
+    gt_file: str,
+    answers_file: str,
+    output_file: Optional[str] = None,
+    wandb_project: Optional[str] = None,
+    wandb_run_name: Optional[str] = None,
+    config_file: Optional[str] = None,
+    image_folder: Optional[str] = None,
+    wandb_max_samples: int = 50,
+) -> dict:
     gt_items = load_jsonl(gt_file)
     pred_items = load_jsonl(answers_file)
     pred_map = {str(p["question_id"]): str(p.get("text", "")) for p in pred_items}
@@ -99,6 +108,7 @@ def evaluate(gt_file: str, answers_file: str, output_file: Optional[str] = None)
     open_f1s: List[float] = []
     open_em = 0
     missing = 0
+    sample_rows: List[dict] = []
 
     for item in gt_items:
         qid = str(item["question_id"])
@@ -109,6 +119,7 @@ def evaluate(gt_file: str, answers_file: str, output_file: Optional[str] = None)
         gt_answer = get_gt_answer(item)
         pred_answer = pred_map[qid]
         ans_type = infer_answer_type(item, gt_answer)
+        score_val = 0.0
 
         if ans_type == "CLOSED":
             closed_total += 1
@@ -117,15 +128,29 @@ def evaluate(gt_file: str, answers_file: str, output_file: Optional[str] = None)
                 pred_yn = extract_yes_no(pred_answer)
                 if pred_yn == gt_norm:
                     closed_correct += 1
+                    score_val = 1.0
             else:
                 if gt_norm and gt_norm in normalize_text(pred_answer):
                     closed_correct += 1
+                    score_val = 1.0
         else:
             scores = compute_token_recall_f1(pred_answer, gt_answer)
             open_recalls.append(scores["recall"])
             open_f1s.append(scores["f1"])
+            score_val = round(scores["recall"], 4)
             if normalize_text(pred_answer) == normalize_text(gt_answer):
                 open_em += 1
+
+        if len(sample_rows) < wandb_max_samples:
+            sample_rows.append({
+                "question_id": qid,
+                "image": item.get("image", ""),
+                "type": ans_type,
+                "question": item.get("text", ""),
+                "ground_truth": gt_answer,
+                "prediction": pred_answer,
+                "score": score_val,
+            })
 
     open_total = len(open_recalls)
     metrics = {
@@ -150,7 +175,62 @@ def evaluate(gt_file: str, answers_file: str, output_file: Optional[str] = None)
             json.dump(metrics, f, indent=2)
         print(f"Saved metrics to {output_file}")
 
+    if wandb_project:
+        log_to_wandb(
+            project=wandb_project,
+            run_name=wandb_run_name,
+            metrics=metrics,
+            sample_rows=sample_rows,
+            config_file=config_file,
+            image_folder=image_folder,
+        )
+
     return metrics
+
+
+def log_to_wandb(
+    project: str,
+    run_name: Optional[str],
+    metrics: dict,
+    sample_rows: List[dict],
+    config_file: Optional[str] = None,
+    image_folder: Optional[str] = None,
+):
+    import wandb
+
+    config = {}
+    if config_file and os.path.exists(config_file):
+        with open(config_file, "r", encoding="utf-8") as f:
+            if config_file.endswith((".yaml", ".yml")):
+                import yaml
+                config = yaml.safe_load(f) or {}
+            else:
+                config = json.load(f)
+
+    run = wandb.init(project=project, name=run_name, config=config)
+    wandb.log({k: v for k, v in metrics.items() if v is not None})
+
+    columns = ["question_id", "image", "type", "question", "ground_truth", "prediction", "score"]
+    table = wandb.Table(columns=columns)
+    for row in sample_rows:
+        img_cell = row["image"]
+        if image_folder and row["image"]:
+            img_path = os.path.join(image_folder, row["image"])
+            if os.path.exists(img_path):
+                img_cell = wandb.Image(img_path)
+        table.add_data(
+            row["question_id"],
+            img_cell,
+            row["type"],
+            row["question"],
+            row["ground_truth"],
+            row["prediction"],
+            row["score"],
+        )
+
+    wandb.log({"predictions_sample": table})
+    run.finish()
+    print(f"Logged metrics and {len(sample_rows)} sample predictions to W&B project '{project}'.")
 
 
 def main():
@@ -158,8 +238,22 @@ def main():
     parser.add_argument("--gt-file", type=str, required=True, help="Ground-truth JSONL file.")
     parser.add_argument("--answers-file", type=str, required=True, help="Model answers JSONL file.")
     parser.add_argument("--output-file", type=str, default=None, help="Optional path to save metrics JSON.")
+    parser.add_argument("--wandb-project", type=str, default=None, help="W&B project name to log metrics & samples.")
+    parser.add_argument("--wandb-run-name", type=str, default=None, help="Optional W&B run name.")
+    parser.add_argument("--config-file", type=str, default=None, help="Optional config.json to log to W&B.")
+    parser.add_argument("--image-folder", type=str, default=None, help="Optional image folder to log images to W&B.")
+    parser.add_argument("--wandb-max-samples", type=int, default=50, help="Max rows logged in W&B sample table.")
     args = parser.parse_args()
-    evaluate(args.gt_file, args.answers_file, args.output_file)
+    evaluate(
+        gt_file=args.gt_file,
+        answers_file=args.answers_file,
+        output_file=args.output_file,
+        wandb_project=args.wandb_project,
+        wandb_run_name=args.wandb_run_name,
+        config_file=args.config_file,
+        image_folder=args.image_folder,
+        wandb_max_samples=args.wandb_max_samples,
+    )
 
 
 if __name__ == "__main__":
