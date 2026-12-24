@@ -3,7 +3,7 @@ wandb_project: llava-med-bone-xray
 
 data:
   dataset: fracatlas
-  input_keyword: fracatlas
+  input_dir: /kaggle/input/datasets/mahmudulhasantasin/fracatlas-original-dataset/FracAtlas
   split: test
   balanced: true
   max_samples: 400 # set null for full ~4,083 images
