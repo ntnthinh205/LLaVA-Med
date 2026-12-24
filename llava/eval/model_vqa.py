@@ -11,10 +11,11 @@ from llava.model.builder import load_pretrained_model
 from llava.utils import disable_torch_init
 from llava.mm_utils import tokenizer_image_token, get_model_name_from_path, KeywordsStoppingCriteria, process_images
 
-from PIL import Image
+from PIL import Image, ImageFile
 import math
 from transformers import set_seed, logging
 
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 logging.set_verbosity_error()
 
 
@@ -74,17 +75,20 @@ def eval_model(args):
         keywords = [stop_str]
         stopping_criteria = KeywordsStoppingCriteria(keywords, tokenizer, input_ids)
 
+        gen_kwargs = {
+            "images": image_tensor.unsqueeze(0).to(device=model.device, dtype=torch.float16),
+            "do_sample": args.temperature > 0,
+            "num_beams": args.num_beams,
+            "max_new_tokens": args.max_new_tokens,
+            "use_cache": True,
+        }
+        if args.temperature > 0:
+            gen_kwargs["temperature"] = args.temperature
+            if args.top_p is not None:
+                gen_kwargs["top_p"] = args.top_p
+
         with torch.inference_mode():
-            output_ids = model.generate(
-                input_ids,
-                images=image_tensor.unsqueeze(0).to(device=model.device, dtype=torch.float16),
-                do_sample=True if args.temperature > 0 else False,
-                temperature=args.temperature,
-                top_p=args.top_p,
-                num_beams=args.num_beams,
-                # no_repeat_ngram_size=3,
-                max_new_tokens=args.max_new_tokens,
-                use_cache=True)
+            output_ids = model.generate(input_ids, **gen_kwargs)
 
         outputs = tokenizer.batch_decode(output_ids, skip_special_tokens=True)[0].strip()
 

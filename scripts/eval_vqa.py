@@ -230,6 +230,8 @@ def log_to_wandb(
     image_folder: Optional[str] = None,
 ):
     import wandb
+    from PIL import ImageFile
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
 
     config = {}
     if config_file and os.path.exists(config_file):
