@@ -1,0 +1,18 @@
+exp_name: btxrd_zeroshot
+wandb_project: llava-med-bone-xray
+
+data:
+  dataset: btxrd
+  input_dir: /kaggle/input/btxrd/BTXRD # cập nhật đúng đường dẫn thư mục chứa dataset.xlsx và images/
+  split: test
+  balanced: true
+  max_samples: 400 # set null for full ~3,746 images
+  seed: 42
+  prompt: "Is there a bone tumor visible in this X-ray image? Answer Yes or No first, then briefly explain."
+
+model:
+  model_path: microsoft/llava-med-v1.5-mistral-7b
+  conv_mode: mistral_instruct
+  quant: auto # auto (<20GB -> 4bit, >=20GB -> fp16), or force: 4bit | 8bit | fp16
+  temperature: 0.0
+  max_new_tokens: 128
