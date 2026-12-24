@@ -1,0 +1,19 @@
+# Shared requirements synced between local macOS dev env and Cloud (Kaggle / Colab / Linux GPU).
+# Note: PyTorch (torch/torchvision) is installed separately so Cloud CUDA PyTorch is not overwritten.
+transformers==4.36.2
+tokenizers>=0.15.0,<0.19
+sentencepiece>=0.1.99
+accelerate>=0.26.0,<0.31.0
+peft==0.4.0
+bitsandbytes>=0.41.0; sys_platform == "linux"
+einops==0.6.1
+einops-exts==0.0.4
+timm==0.9.12
+shortuuid
+protobuf
+tqdm
+pyyaml
+datasets
+wandb
+pillow
+matplotlib

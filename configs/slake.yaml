@@ -1,0 +1,15 @@
+exp_name: slake_baseline
+wandb_project: llava-med-baseline
+
+data:
+  dataset: slake
+  input_keyword: slake
+  split: test
+  max_samples: null
+
+model:
+  model_path: microsoft/llava-med-v1.5-mistral-7b
+  conv_mode: mistral_instruct
+  quant: auto
+  temperature: 0.0
+  max_new_tokens: 512

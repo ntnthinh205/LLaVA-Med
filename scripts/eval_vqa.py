@@ -104,6 +104,7 @@ def evaluate(
 
     closed_correct = 0
     closed_total = 0
+    yn_tp = yn_tn = yn_fp = yn_fn = yn_unparsed = 0
     open_recalls: List[float] = []
     open_f1s: List[float] = []
     open_em = 0
@@ -129,6 +130,16 @@ def evaluate(
                 if pred_yn == gt_norm:
                     closed_correct += 1
                     score_val = 1.0
+                if pred_yn is None:
+                    yn_unparsed += 1
+                elif gt_norm == "yes" and pred_yn == "yes":
+                    yn_tp += 1
+                elif gt_norm == "no" and pred_yn == "no":
+                    yn_tn += 1
+                elif gt_norm == "no" and pred_yn == "yes":
+                    yn_fp += 1
+                elif gt_norm == "yes" and pred_yn == "no":
+                    yn_fn += 1
             else:
                 if gt_norm and gt_norm in normalize_text(pred_answer):
                     closed_correct += 1
@@ -153,6 +164,16 @@ def evaluate(
             })
 
     open_total = len(open_recalls)
+    yn_total = yn_tp + yn_tn + yn_fp + yn_fn + yn_unparsed
+    sensitivity = (100.0 * yn_tp / (yn_tp + yn_fn)) if (yn_tp + yn_fn) > 0 else None
+    specificity = (100.0 * yn_tn / (yn_tn + yn_fp)) if (yn_tn + yn_fp) > 0 else None
+    precision = (100.0 * yn_tp / (yn_tp + yn_fp)) if (yn_tp + yn_fp) > 0 else None
+    binary_f1 = (
+        (2 * precision * sensitivity / (precision + sensitivity))
+        if (precision is not None and sensitivity is not None and (precision + sensitivity) > 0)
+        else None
+    )
+
     metrics = {
         "total_gt": len(gt_items),
         "total_evaluated": closed_total + open_total,
@@ -164,6 +185,18 @@ def evaluate(
         "open_f1": round(100.0 * sum(open_f1s) / open_total, 2) if open_total else None,
         "open_exact_match": round(100.0 * open_em / open_total, 2) if open_total else None,
     }
+    if yn_total > 0:
+        metrics.update({
+            "yes_no_tp": yn_tp,
+            "yes_no_tn": yn_tn,
+            "yes_no_fp": yn_fp,
+            "yes_no_fn": yn_fn,
+            "yes_no_unparsed": yn_unparsed,
+            "sensitivity_recall": round(sensitivity, 2) if sensitivity is not None else None,
+            "specificity": round(specificity, 2) if specificity is not None else None,
+            "precision": round(precision, 2) if precision is not None else None,
+            "binary_f1": round(binary_f1, 2) if binary_f1 is not None else None,
+        })
 
     print(json.dumps(metrics, indent=2))
 

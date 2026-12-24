@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Multi-GPU (e.g., Kaggle T4 x2 or rented multi-GPU server) or single-GPU baseline runner
-# Supports loading defaults from a YAML config via CONFIG_FILE=configs/vqa_rad_baseline_4bit.yaml
+# Multi-GPU (e.g., Kaggle T4 x2 or rented multi-GPU server) or single-GPU baseline runner.
+# Reads structured YAML config via CONFIG_FILE=configs/fracatlas.yaml (reads model.* section).
 # Any explicitly passed environment variable overrides the YAML config.
 
 if [[ -n "${CONFIG_FILE:-}" ]]; then
@@ -13,10 +13,12 @@ if [[ -n "${CONFIG_FILE:-}" ]]; then
     eval "$(python3 - "$CONFIG_FILE" <<'PY'
 import shlex, sys, yaml
 with open(sys.argv[1], "r", encoding="utf-8") as f:
-    cfg = yaml.safe_load(f) or {}
+    raw = yaml.safe_load(f) or {}
+cfg = raw.get("model", raw)
 mapping = {
     "model_path": "CFG_MODEL_PATH",
     "conv_mode": "CFG_CONV_MODE",
+    "quant": "CFG_QUANT",
     "quant_flag": "CFG_QUANT_FLAG",
     "temperature": "CFG_TEMPERATURE",
     "max_new_tokens": "CFG_MAX_NEW_TOKENS",
@@ -35,7 +37,31 @@ IMAGE_FOLDER="${IMAGE_FOLDER:?Please set IMAGE_FOLDER=/path/to/images}"
 ANSWERS_FILE="${ANSWERS_FILE:-results/baseline/answers.jsonl}"
 TEMPERATURE="${TEMPERATURE:-${CFG_TEMPERATURE:-0.0}}"
 MAX_NEW_TOKENS="${MAX_NEW_TOKENS:-${CFG_MAX_NEW_TOKENS:-512}}"
-QUANT_FLAG="${QUANT_FLAG-${CFG_QUANT_FLAG---load-4bit}}"
+
+# Resolve quantization flag: explicit QUANT_FLAG > YAML quant (auto|4bit|8bit|fp16) > YAML quant_flag
+if [[ -z "${QUANT_FLAG+x}" ]]; then
+    QUANT_MODE="${CFG_QUANT:-}"
+    if [[ -n "$QUANT_MODE" ]]; then
+        case "$QUANT_MODE" in
+            4bit) QUANT_FLAG="--load-4bit" ;;
+            8bit) QUANT_FLAG="--load-8bit" ;;
+            fp16) QUANT_FLAG="" ;;
+            auto)
+                QUANT_FLAG=$(python3 -c "
+import torch
+if torch.cuda.is_available():
+    vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+    print('--load-4bit' if vram_gb < 20.0 else '')
+else:
+    print('')
+")
+                ;;
+            *) echo "ERROR: Unknown model.quant value: $QUANT_MODE" >&2; exit 1 ;;
+        esac
+    else
+        QUANT_FLAG="${CFG_QUANT_FLAG---load-4bit}"
+    fi
+fi
 
 # Auto-detect GPU count unless NUM_GPUS is explicitly provided
 if [[ -z "${NUM_GPUS:-}" ]]; then
@@ -46,6 +72,7 @@ ANS_DIR="$(dirname "$ANSWERS_FILE")"
 mkdir -p "$ANS_DIR"
 
 echo "=== LLaVA-Med Baseline Runner ==="
+echo "  Config        : ${CONFIG_FILE:-<env>}"
 echo "  Model         : $MODEL_PATH"
 echo "  Conv Mode     : $CONV_MODE"
 echo "  Quant Flag    : ${QUANT_FLAG:-<FP16>}"

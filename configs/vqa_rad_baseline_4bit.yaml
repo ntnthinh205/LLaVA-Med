@@ -1,9 +1,0 @@
-# LLaVA-Med v1.5 Baseline — VQA-RAD (4-bit quantized for 15-16 GB T4 on Kaggle / Colab)
-exp_name: vqa_rad_baseline_4bit
-dataset: vqa_rad
-model_path: microsoft/llava-med-v1.5-mistral-7b
-conv_mode: mistral_instruct
-quant_flag: "--load-4bit"
-temperature: 0.0
-max_new_tokens: 512
-wandb_project: llava-med-baseline

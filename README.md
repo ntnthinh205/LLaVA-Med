@@ -11,9 +11,12 @@ Repo này fork từ **Microsoft LLaVA-Med v1.5** (`microsoft/llava-med-v1.5-mist
 ```text
 LLaVA-Med/
 ├── llava/                             # Code lõi của LLaVA-Med (đã fix 4-bit/8-bit & multi-GPU)
-├── configs/                           # File cấu hình thí nghiệm (YAML)
-│   ├── vqa_rad_baseline_4bit.yaml     # Dùng cho GPU 15-16 GB (Kaggle/Colab T4)
-│   └── vqa_rad_baseline_fp16.yaml     # Dùng cho GPU >= 24 GB (L4, A100, RTX 3090/4090)
+├── configs/                           # 1 file YAML / dataset (chứa cả data + model + quant: auto)
+│   ├── fracatlas.yaml                 # X-quang gãy xương FracAtlas (zero-shot)
+│   ├── vqa_rad.yaml                   # Medical VQA-RAD
+│   ├── slake.yaml                     # Medical SLAKE-EN
+│   └── pathvqa.yaml                   # Medical PathVQA
+├── requirements.txt                   # Thư viện dùng chung cho local & cloud
 ├── scripts/
 │   ├── setup_kaggle_colab.sh          # Cài thư viện chuẩn (tương thích Python 3.12 trên cloud)
 │   ├── prepare_datasets.py            # Chuẩn hóa VQA-RAD (từ Kaggle Input hoặc Hugging Face)
@@ -69,41 +72,39 @@ bash scripts/setup_kaggle_colab.sh
 # 3. (Tùy chọn) Đăng nhập W&B
 export WANDB_API_KEY="your_wandb_api_key"
 
-# 4. Tải và chuẩn hóa tập test VQA-RAD từ Hugging Face
+# 4. Chuẩn bị dữ liệu từ file YAML config
 python3 scripts/prepare_datasets.py \
-    --dataset vqa_rad \
-    --source hf \
+    --config-file configs/vqa_rad.yaml \
     --output-dir results/data/vqa_rad
 
-# 5. Chạy suy luận baseline
-# - GPU >= 24GB (L4/A100/3090/4090): dùng configs/vqa_rad_baseline_fp16.yaml
-# - GPU 15-16GB (T4): dùng configs/vqa_rad_baseline_4bit.yaml
-CONFIG_FILE=configs/vqa_rad_baseline_fp16.yaml \
+# 5. Chạy suy luận baseline (quant: auto tự chọn 4-bit trên T4 16GB hoặc FP16 trên GPU >= 24GB)
+CONFIG_FILE=configs/vqa_rad.yaml \
 QUESTION_FILE=results/data/vqa_rad/test.jsonl \
 IMAGE_FOLDER=results/data/vqa_rad/images \
-ANSWERS_FILE=results/vqa_rad_baseline_fp16/answers.jsonl \
+ANSWERS_FILE=results/vqa_rad_baseline/answers.jsonl \
 bash scripts/run_baseline_multi_gpu.sh
 
 # 6. Chấm điểm & đẩy log lên W&B
 python3 scripts/eval_vqa.py \
     --gt-file results/data/vqa_rad/test.jsonl \
-    --answers-file results/vqa_rad_baseline_fp16/answers.jsonl \
-    --output-file results/vqa_rad_baseline_fp16/metrics.json \
-    --config-file configs/vqa_rad_baseline_fp16.yaml \
+    --answers-file results/vqa_rad_baseline/answers.jsonl \
+    --output-file results/vqa_rad_baseline/metrics.json \
+    --config-file configs/vqa_rad.yaml \
     --image-folder results/data/vqa_rad/images \
     --wandb-project llava-med-baseline \
-    --wandb-run-name vqa_rad_baseline_fp16
+    --wandb-run-name vqa_rad_baseline
 ```
 *(Nếu không dùng W&B, bỏ 2 dòng `--wandb-project` và `--wandb-run-name` ở bước 6).*
 
 ---
 
-## 4. Chọn cấu hình YAML phù hợp GPU
+## 4. Chọn cấu hình YAML (`configs/*.yaml`)
 
-| File config | Quantization | VRAM tối thiểu | Dùng cho |
-| --- | --- | ---: | --- |
-| [`configs/vqa_rad_baseline_4bit.yaml`](configs/vqa_rad_baseline_4bit.yaml) | 4-bit (NF4) | ~7–8 GB | Kaggle T4 x2, Colab Free T4 |
-| [`configs/vqa_rad_baseline_fp16.yaml`](configs/vqa_rad_baseline_fp16.yaml) | Full FP16 | ~18–24 GB | Colab Pro L4/A100, GPU thuê (3090/4090/A100) |
+Mỗi bộ dữ liệu chỉ có **1 file YAML duy nhất** (`configs/fracatlas.yaml`, `configs/vqa_rad.yaml`, `configs/slake.yaml`, `configs/pathvqa.yaml`). Chế độ `model.quant: auto` tự động chọn:
+- **GPU < 20 GB VRAM** (Kaggle/Colab T4 15–16 GB) → tự bật `--load-4bit`.
+- **GPU ≥ 20 GB VRAM** (L4, A100, RTX 3090/4090) → tự chạy **full FP16**.
+
+*(Muốn ép thủ công thì đổi `quant: 4bit` / `8bit` / `fp16` trong YAML hoặc truyền `QUANT_FLAG="--load-8bit"` khi chạy).*
 
 ---
 
