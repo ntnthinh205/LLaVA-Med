@@ -1,0 +1,18 @@
+exp_name: btxrd_zeroshot_neutral
+wandb_project: llava-med-bone-xray
+
+data:
+  dataset: btxrd
+  input_dir: /kaggle/input/datasets/ngcnghatrn/bone-tumor-x-ray-radiograph-dataset-btxrd/BTXRD
+  split: test
+  balanced: true
+  max_samples: 400 # same 400 images (seed=42) for strict A/B ablation vs btxrd.yaml
+  seed: 42
+  prompt: "Examine this bone X-ray carefully. Half of the images in this evaluation are completely normal bones without any tumor. Only answer Yes if you see a clear bone tumor or lytic/sclerotic lesion; otherwise answer No. Start your response with either No or Yes, followed by a brief reason."
+
+model:
+  model_path: microsoft/llava-med-v1.5-mistral-7b
+  conv_mode: mistral_instruct
+  quant: auto # auto (<20GB -> 4bit, >=20GB -> fp16), or force: 4bit | 8bit | fp16
+  temperature: 0.0
+  max_new_tokens: 128
