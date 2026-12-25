@@ -79,6 +79,7 @@ def eval_model(args):
             "images": image_tensor.unsqueeze(0).to(device=model.device, dtype=torch.float16),
             "do_sample": args.temperature > 0,
             "num_beams": args.num_beams,
+            "min_new_tokens": 1,
             "max_new_tokens": args.max_new_tokens,
             "use_cache": True,
         }

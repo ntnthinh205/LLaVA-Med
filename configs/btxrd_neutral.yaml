@@ -8,7 +8,7 @@ data:
   balanced: true
   max_samples: 400 # same 400 images (seed=42) for strict A/B ablation vs btxrd.yaml
   seed: 42
-  prompt: "Examine this bone X-ray carefully. Half of the images in this evaluation are completely normal bones without any tumor. Only answer Yes if you see a clear bone tumor or lytic/sclerotic lesion; otherwise answer No. Start your response with either No or Yes, followed by a brief reason."
+  prompt: "Does this bone X-ray show a bone tumor, or is the bone normal? Answer No if it is normal, or Yes if a tumor is clearly visible."
 
 model:
   model_path: microsoft/llava-med-v1.5-mistral-7b
