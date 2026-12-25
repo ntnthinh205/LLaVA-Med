@@ -13,12 +13,14 @@ def load_pretrained_model(model_path, model_base, model_name, load_8bit=False, l
 
     if load_8bit:
         kwargs['device_map'] = device_map
+        kwargs['torch_dtype'] = torch.float16
         kwargs['quantization_config'] = BitsAndBytesConfig(
             load_in_8bit=True,
             llm_int8_skip_modules=["lm_head", "mm_projector", "vision_tower"],
         )
     elif load_4bit:
         kwargs['device_map'] = device_map
+        kwargs['torch_dtype'] = torch.float16
         kwargs['quantization_config'] = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_compute_dtype=torch.float16,
@@ -75,10 +77,12 @@ def load_pretrained_model(model_path, model_base, model_name, load_8bit=False, l
         vision_tower = model.get_vision_tower()
         if not vision_tower.is_loaded:
             vision_tower.load_model()
-        target_device = model.device if (load_4bit or load_8bit) else device
-        vision_tower.to(device=target_device, dtype=torch.float16)
-        model.model.mm_projector.to(device=target_device, dtype=torch.float16)
-        if not (load_4bit or load_8bit):
+        if load_4bit or load_8bit:
+            proj_device = next(model.model.mm_projector.parameters()).device
+            vision_tower.to(device=proj_device, dtype=torch.float16)
+        else:
+            vision_tower.to(device=device, dtype=torch.float16)
+            model.model.mm_projector.to(device=device, dtype=torch.float16)
             model.to(device=device, dtype=torch.float16)
         image_processor = vision_tower.image_processor
 
