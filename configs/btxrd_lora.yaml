@@ -30,3 +30,4 @@ train:
   lora_dropout: 0.05
   tune_mm_projector: true
   num_workers: 2
+
