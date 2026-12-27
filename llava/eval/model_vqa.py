@@ -42,6 +42,7 @@ def eval_model(args):
         model_name,
         load_8bit=args.load_8bit,
         load_4bit=args.load_4bit,
+        lora_path=args.lora_path,
     )
 
     questions = [json.loads(q) for q in open(os.path.expanduser(args.question_file), "r")]
@@ -77,6 +78,7 @@ def eval_model(args):
 
         gen_kwargs = {
             "images": image_tensor.unsqueeze(0).to(device=model.device, dtype=torch.float16),
+            "attention_mask": torch.ones_like(input_ids),
             "do_sample": args.temperature > 0,
             "num_beams": args.num_beams,
             "min_new_tokens": 1,
@@ -89,7 +91,7 @@ def eval_model(args):
                 gen_kwargs["top_p"] = args.top_p
 
         with torch.inference_mode():
-            output_ids = model.generate(input_ids, **gen_kwargs)
+            output_ids = model.generate(inputs=input_ids, **gen_kwargs)
 
         outputs = tokenizer.batch_decode(output_ids, skip_special_tokens=True)[0].strip()
 
@@ -120,6 +122,7 @@ if __name__ == "__main__":
     parser.add_argument("--max-new-tokens", type=int, default=1024)
     parser.add_argument("--load-8bit", action="store_true")
     parser.add_argument("--load-4bit", action="store_true")
+    parser.add_argument("--lora-path", type=str, default=None)
     args = parser.parse_args()
 
     eval_model(args)

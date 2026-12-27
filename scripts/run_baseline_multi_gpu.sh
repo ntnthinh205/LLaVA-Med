@@ -17,6 +17,7 @@ with open(sys.argv[1], "r", encoding="utf-8") as f:
 cfg = raw.get("model", raw)
 mapping = {
     "model_path": "CFG_MODEL_PATH",
+    "lora_path": "CFG_LORA_PATH",
     "conv_mode": "CFG_CONV_MODE",
     "quant": "CFG_QUANT",
     "quant_flag": "CFG_QUANT_FLAG",
@@ -31,6 +32,7 @@ PY
 fi
 
 MODEL_PATH="${MODEL_PATH:-${CFG_MODEL_PATH:-microsoft/llava-med-v1.5-mistral-7b}}"
+LORA_PATH="${LORA_PATH:-${CFG_LORA_PATH:-}}"
 CONV_MODE="${CONV_MODE:-${CFG_CONV_MODE:-mistral_instruct}}"
 QUESTION_FILE="${QUESTION_FILE:?Please set QUESTION_FILE=/path/to/questions.jsonl}"
 IMAGE_FOLDER="${IMAGE_FOLDER:?Please set IMAGE_FOLDER=/path/to/images}"
@@ -71,9 +73,15 @@ fi
 ANS_DIR="$(dirname "$ANSWERS_FILE")"
 mkdir -p "$ANS_DIR"
 
+LORA_ARGS=()
+if [[ -n "$LORA_PATH" ]]; then
+    LORA_ARGS=(--lora-path "$LORA_PATH")
+fi
+
 echo "=== LLaVA-Med Baseline Runner ==="
 echo "  Config        : ${CONFIG_FILE:-<env>}"
 echo "  Model         : $MODEL_PATH"
+echo "  LoRA Adapter  : ${LORA_PATH:-<none>}"
 echo "  Conv Mode     : $CONV_MODE"
 echo "  Quant Flag    : ${QUANT_FLAG:-<FP16>}"
 echo "  Temperature   : $TEMPERATURE"
@@ -92,6 +100,7 @@ if [[ "$NUM_GPUS" -le 1 ]]; then
         --answers-file "$ANSWERS_FILE" \
         --temperature "$TEMPERATURE" \
         --max-new-tokens "$MAX_NEW_TOKENS" \
+        "${LORA_ARGS[@]}" \
         $QUANT_FLAG
     exit 0
 fi
@@ -112,6 +121,7 @@ for IDX in $(seq 0 $((NUM_GPUS - 1))); do
         --chunk-idx "$IDX" \
         --temperature "$TEMPERATURE" \
         --max-new-tokens "$MAX_NEW_TOKENS" \
+        "${LORA_ARGS[@]}" \
         $QUANT_FLAG &
     PIDS+=($!)
 done

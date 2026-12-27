@@ -2,6 +2,11 @@
 """Prepare Bone X-ray benchmarks (FracAtlas, BTXRD) from explicit local / Kaggle directories
 into standardized LLaVA-Med JSONL + images/ + metadata.json.
 
+Supports:
+  - --split test : Zero-shot benchmark export (backward compatible)
+  - --split all  : Stratified disjoint 70/15/15 Train/Val/Test split (zero data leakage;
+                   when balanced=True, oversamples minority class in train ONLY).
+
 All dataset storage formats are encapsulated here; experiment configs stay schema-uniform.
 No network downloads, no recursive scanning, no path guessing.
 """
@@ -12,7 +17,7 @@ import json
 import os
 import random
 import shutil
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 
 SUPPORTED_DATASETS = ("fracatlas", "btxrd")
@@ -72,6 +77,113 @@ def sample_binary_records(
     return selected
 
 
+def stratified_split_records(
+    records: List[Dict],
+    ratios: Tuple[float, float, float] = (0.70, 0.15, 0.15),
+    seed: int = 42,
+) -> Dict[str, List[Dict]]:
+    """Deterministically split unique records into disjoint stratified train/val/test."""
+    train_r, val_r, _ = ratios
+    rng = random.Random(seed)
+    splits: Dict[str, List[Dict]] = {"train": [], "val": [], "test": []}
+
+    for cls in (1, 0):
+        cls_items = [r for r in records if r["label"] == cls]
+        rng.shuffle(cls_items)
+        n = len(cls_items)
+        n_train = int(n * train_r)
+        n_val = int(n * val_r)
+        if n >= 3:
+            n_val = max(1, n_val)
+            if n_train + n_val >= n:
+                n_train = max(1, n - n_val - 1)
+        splits["train"].extend(cls_items[:n_train])
+        splits["val"].extend(cls_items[n_train:n_train + n_val])
+        splits["test"].extend(cls_items[n_train + n_val:])
+
+    for name in ("train", "val", "test"):
+        rng.shuffle(splits[name])
+    return splits
+
+
+def oversample_to_balance(records: List[Dict], seed: int = 42) -> List[Dict]:
+    """Oversample minority class in TRAIN ONLY so positive/negative ratio is 1:1."""
+    rng = random.Random(seed)
+    pos = [r for r in records if r["label"] == 1]
+    neg = [r for r in records if r["label"] == 0]
+    if not pos or not neg:
+        return list(records)
+    target = max(len(pos), len(neg))
+    pos_bal = pos + rng.choices(pos, k=target - len(pos)) if len(pos) < target else list(pos)
+    neg_bal = neg + rng.choices(neg, k=target - len(neg)) if len(neg) < target else list(neg)
+    combined = pos_bal + neg_bal
+    rng.shuffle(combined)
+    return combined
+
+
+def materialize_image(src_path: str, img_dir: str, img_name: str, copy_images: bool) -> None:
+    dst_path = os.path.join(img_dir, img_name)
+    if os.path.lexists(dst_path):
+        os.remove(dst_path)
+    if copy_images:
+        shutil.copy2(src_path, dst_path)
+    else:
+        try:
+            os.symlink(os.path.abspath(src_path), dst_path)
+        except OSError:
+            shutil.copy2(src_path, dst_path)
+
+
+def write_split_jsonl(
+    dataset_name: str,
+    split_name: str,
+    selected: List[Dict],
+    output_dir: str,
+    img_dir: str,
+    prompt: str,
+    copy_images: bool,
+) -> Tuple[str, int, int]:
+    jsonl_path = os.path.join(output_dir, f"{split_name}.jsonl")
+    pos_out = 0
+    neg_out = 0
+    seen_imgs: Dict[str, str] = {}
+
+    with open(jsonl_path, "w", encoding="utf-8") as f:
+        for idx, rec in enumerate(selected):
+            src_path = rec["src_path"]
+            abs_src = os.path.abspath(src_path)
+            if abs_src in seen_imgs:
+                img_name = seen_imgs[abs_src]
+            else:
+                ext = os.path.splitext(src_path)[1].lower() or ".jpg"
+                img_name = f"{dataset_name}_{split_name}_{idx:05d}{ext}"
+                materialize_image(src_path, img_dir, img_name, copy_images)
+                seen_imgs[abs_src] = img_name
+
+            label = rec["label"]
+            ans = "Yes" if label == 1 else "No"
+            if label == 1:
+                pos_out += 1
+            else:
+                neg_out += 1
+
+            row_out = {
+                "question_id": idx,
+                "dataset": dataset_name,
+                "split": split_name,
+                "image": img_name,
+                "orig_image": os.path.basename(src_path),
+                "text": prompt,
+                "answer": ans,
+                "answer_type": "CLOSED",
+            }
+            if "meta" in rec:
+                row_out.update(rec["meta"])
+            f.write(json.dumps(row_out, ensure_ascii=False) + "\n")
+
+    return jsonl_path, pos_out, neg_out
+
+
 def export_binary_dataset(
     dataset_name: str,
     records: List[Dict],
@@ -88,50 +200,45 @@ def export_binary_dataset(
     neg_all = len(records) - pos_all
     print(f"Loaded {dataset_name} total: {len(records)} (Positive: {pos_all}, Negative: {neg_all})")
 
-    selected = sample_binary_records(records, balanced=balanced, max_samples=max_samples, seed=seed)
-
     img_dir = os.path.join(output_dir, "images")
     os.makedirs(img_dir, exist_ok=True)
-    jsonl_path = os.path.join(output_dir, f"{split}.jsonl")
 
-    pos_out = 0
-    neg_out = 0
-    with open(jsonl_path, "w", encoding="utf-8") as f:
-        for idx, rec in enumerate(selected):
-            src_path = rec["src_path"]
-            ext = os.path.splitext(src_path)[1].lower() or ".jpg"
-            img_name = f"{dataset_name}_{idx:05d}{ext}"
-            dst_path = os.path.join(img_dir, img_name)
+    if split == "all":
+        splits = stratified_split_records(records, ratios=(0.70, 0.15, 0.15), seed=seed)
+        if balanced:
+            splits["train"] = oversample_to_balance(splits["train"], seed=seed)
+        if max_samples is not None and max_samples > 0:
+            splits["train"] = splits["train"][:max_samples]
 
-            if os.path.lexists(dst_path):
-                os.remove(dst_path)
-            if copy_images:
-                shutil.copy2(src_path, dst_path)
-            else:
-                try:
-                    os.symlink(os.path.abspath(src_path), dst_path)
-                except OSError:
-                    shutil.copy2(src_path, dst_path)
-
-            label = rec["label"]
-            ans = "Yes" if label == 1 else "No"
-            if label == 1:
-                pos_out += 1
-            else:
-                neg_out += 1
-
-            row_out = {
-                "question_id": idx,
-                "dataset": dataset_name,
-                "image": img_name,
-                "orig_image": os.path.basename(src_path),
-                "text": prompt,
-                "answer": ans,
-                "answer_type": "CLOSED",
+        split_stats = {}
+        for sp_name in ("train", "val", "test"):
+            path, pos_n, neg_n = write_split_jsonl(
+                dataset_name, sp_name, splits[sp_name], output_dir, img_dir, prompt, copy_images
+            )
+            split_stats[sp_name] = {
+                "path": path,
+                "total": len(splits[sp_name]),
+                "positive_yes": pos_n,
+                "negative_no": neg_n,
             }
-            if "meta" in rec:
-                row_out.update(rec["meta"])
-            f.write(json.dumps(row_out, ensure_ascii=False) + "\n")
+            print(f"  [{sp_name:5s}] {len(splits[sp_name]):4d} samples (Yes: {pos_n}, No: {neg_n}) -> {path}")
+
+        write_metadata(output_dir, {
+            "dataset": dataset_name,
+            "input_dir": input_dir,
+            "split": "all",
+            "split_ratios": [0.70, 0.15, 0.15],
+            "train_oversampled_balanced": balanced,
+            "seed": seed,
+            "prompt": prompt,
+            "splits": split_stats,
+        })
+        return split_stats["test"]["path"]
+
+    selected = sample_binary_records(records, balanced=balanced, max_samples=max_samples, seed=seed)
+    jsonl_path, pos_out, neg_out = write_split_jsonl(
+        dataset_name, split, selected, output_dir, img_dir, prompt, copy_images
+    )
 
     write_metadata(output_dir, {
         "dataset": dataset_name,
@@ -250,18 +357,24 @@ def load_btxrd_records(input_dir: str) -> List[Dict]:
     return records
 
 
+DATASET_REGISTRY = {
+    "fracatlas": (load_fracatlas_records, DEFAULT_FRACATLAS_PROMPT),
+    "btxrd": (load_btxrd_records, DEFAULT_BTXRD_PROMPT),
+}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Prepare FracAtlas / BTXRD Bone X-ray datasets for LLaVA-Med.")
     parser.add_argument("--config-file", type=str, default=None, help="YAML config file (reads data.* section).")
     parser.add_argument("--dataset", type=str, default=None, choices=SUPPORTED_DATASETS)
     parser.add_argument("--input-dir", type=str, default=None, help="Exact path to the dataset directory.")
-    parser.add_argument("--split", type=str, default=None, choices=["train", "validation", "test"])
+    parser.add_argument("--split", type=str, default=None, choices=["train", "val", "test", "all"])
     parser.add_argument("--output-dir", type=str, required=True, help="Output directory for JSONL + images/.")
     parser.add_argument("--max-samples", type=int, default=None, help="Optional cap on number of samples.")
-    parser.add_argument("--balanced", action="store_true", default=None, help="Sample 50/50 positive vs negative.")
+    parser.add_argument("--balanced", action="store_true", default=None, help="Balance classes (oversample train in split=all).")
     parser.add_argument("--copy-images", action="store_true", help="Copy real image files instead of symlinks.")
     parser.add_argument("--prompt", type=str, default=None, help="Question prompt override.")
-    parser.add_argument("--seed", type=int, default=None, help="Random seed for sampling.")
+    parser.add_argument("--seed", type=int, default=None, help="Random seed for sampling/splitting.")
     args = parser.parse_args()
 
     data_cfg = {}
@@ -272,7 +385,7 @@ def main():
         data_cfg = raw.get("data", raw)
 
     dataset_name = args.dataset or data_cfg.get("dataset")
-    if dataset_name not in SUPPORTED_DATASETS:
+    if dataset_name not in DATASET_REGISTRY:
         raise ValueError(f"Dataset must be one of {SUPPORTED_DATASETS} (got: {dataset_name!r}).")
 
     input_dir = args.input_dir or data_cfg.get("input_dir")
@@ -284,12 +397,9 @@ def main():
     balanced = args.balanced if args.balanced is not None else bool(data_cfg.get("balanced", False))
     seed = args.seed if args.seed is not None else int(data_cfg.get("seed", 42))
 
-    if dataset_name == "fracatlas":
-        records = load_fracatlas_records(input_dir)
-        prompt = args.prompt or data_cfg.get("prompt") or DEFAULT_FRACATLAS_PROMPT
-    elif dataset_name == "btxrd":
-        records = load_btxrd_records(input_dir)
-        prompt = args.prompt or data_cfg.get("prompt") or DEFAULT_BTXRD_PROMPT
+    loader_fn, default_prompt = DATASET_REGISTRY[dataset_name]
+    records = loader_fn(input_dir)
+    prompt = args.prompt or data_cfg.get("prompt") or default_prompt
 
     export_binary_dataset(
         dataset_name=dataset_name,
