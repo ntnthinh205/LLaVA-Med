@@ -1,0 +1,32 @@
+exp_name: btxrd_qlora
+wandb_project: llava-med-bone-xray
+
+data:
+  dataset: btxrd
+  input_dir: /kaggle/input/datasets/ngcnghatrn/bone-tumor-x-ray-radiograph-dataset-btxrd/BTXRD
+  split: all # 70/15/15 stratified disjoint split (oversamples minority in train ONLY)
+  balanced: true
+  max_samples: null # use full training split (set e.g. 400 for quick smoke test)
+  seed: 42
+  prompt: "Is there a bone tumor visible in this X-ray image? Answer Yes or No."
+
+model:
+  model_path: microsoft/llava-med-v1.5-mistral-7b
+  conv_mode: mistral_instruct
+  quant: auto # auto (<20GB -> 4bit QLoRA, >=20GB -> fp16 LoRA)
+  temperature: 0.0
+  max_new_tokens: 16
+
+train:
+  epochs: 3
+  batch_size: 2
+  grad_accum: 8
+  lr: 2.0e-4
+  mm_projector_lr: 2.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.03
+  lora_r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  tune_mm_projector: true
+  num_workers: 2
