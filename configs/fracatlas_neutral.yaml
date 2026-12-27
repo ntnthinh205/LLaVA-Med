@@ -15,4 +15,4 @@ model:
   conv_mode: mistral_instruct
   quant: auto # auto (<20GB -> 4bit, >=20GB -> fp16), or force: 4bit | 8bit | fp16
   temperature: 0.0
-  max_new_tokens: 128
+  max_new_tokens: 24
